@@ -25,11 +25,16 @@
 """Runs the WebGL benchmarks in PerformanceTests/WebGL with one or two builds and prints a CSV
 table of the results.
 
-    run-webgl-benchmarks [--suite SUITE | --tests-directory DIRECTORY] [--only TEST...] BUILD_A [BUILD_B]
+    run-webgl-benchmarks [--suite SUITE | --tests-directory DIRECTORY] [--only TEST...] [--feature NAME[=VALUE]...] BUILD_A [BUILD_B]
 
 A suite is a directory of PerformanceTests/WebGL, for example TextureUpload, and the benchmarks are
 its .html files. --tests-directory gives a directory of benchmarks instead. --only runs only the
 named benchmarks of it, for example rgba8-unsigned_byte-64x64.
+
+--feature turns a feature on, or off with NAME=false, in WebKitTestRunner for every benchmark, for
+example --feature WebGLOnWebGPUEnabled. It can be given more than once. Without it, the features are
+the space-separated ones of $WEBGL_BENCH_FEATURES, so that the PerformanceTests/WebGL/run-*-sweep.sh
+scripts can pass them on, for example WEBGL_BENCH_FEATURES=WebGLOnWebGPUEnabled.
 
 BUILD_A is the baseline. With one build, the table has its results. With two, all benchmarks run
 with BUILD_A first, then with BUILD_B, and the table has both results and how much faster BUILD_B
@@ -63,11 +68,12 @@ RESULTS_DIRECTORY = "/tmp/webgl-benchmarks"
 TIMEOUT_SECONDS = 120
 
 
-def run_benchmark(build, test_path, output_path):
+def run_benchmark(build, test_path, output_path, features):
     environment = dict(os.environ)
     for variable in ("DYLD_FRAMEWORK_PATH", "DYLD_LIBRARY_PATH", "__XPC_DYLD_FRAMEWORK_PATH", "__XPC_DYLD_LIBRARY_PATH"):
         environment[variable] = build
-    command = [os.path.join(build, "WebKitTestRunner"), "--no-enable-all-experimental-features", f"{test_path}'--timeout'{TIMEOUT_SECONDS * 1000}"]
+    feature_arguments = [argument for feature in features for argument in ("--experimental-feature", feature)]
+    command = [os.path.join(build, "WebKitTestRunner"), "--no-enable-all-experimental-features", *feature_arguments, f"{test_path}'--timeout'{TIMEOUT_SECONDS * 1000}"]
     with open(output_path, "w") as output:
         try:
             subprocess.run(command, stdout=output, stderr=subprocess.STDOUT, env=environment, timeout=TIMEOUT_SECONDS + 30)
@@ -102,7 +108,9 @@ def main():
     tests_source.add_argument("--tests-directory", help="a directory of benchmarks")
     parser.add_argument("--results-directory", default=RESULTS_DIRECTORY)
     parser.add_argument("--only", nargs="+", metavar="TEST", help="run only these benchmarks, for example rgba8-unsigned_byte-64x64")
+    parser.add_argument("--feature", action="append", metavar="NAME[=VALUE]", help="turn a feature on, or off with NAME=false, for example WebGLOnWebGPUEnabled; by default the space-separated features of $WEBGL_BENCH_FEATURES")
     arguments = parser.parse_args()
+    features = arguments.feature if arguments.feature is not None else os.environ.get("WEBGL_BENCH_FEATURES", "").split()
     tests_directory = os.path.abspath(os.path.expanduser(arguments.tests_directory or os.path.join(SUITES_DIRECTORY, arguments.suite)))
     if not os.path.isdir(tests_directory):
         sys.exit(f"No such directory: {tests_directory}")
@@ -129,7 +137,7 @@ def main():
         for index, test in enumerate(tests, 1):
             output_path = os.path.join(directory, test + ".txt")
             start = time.monotonic()
-            run_benchmark(build, os.path.join(tests_directory, test + ".html"), output_path)
+            run_benchmark(build, os.path.join(tests_directory, test + ".html"), output_path, features)
             seconds = time.monotonic() - start
             mean, description, problems = parse(output_path)
             results[label, test] = (mean, description, problems)
@@ -168,6 +176,8 @@ def main():
             writer.writerows(rows)
     for label, build in builds:
         print(f"{label}: {build}", file=sys.stderr)
+    if features:
+        print(f"Features: {' '.join(features)}", file=sys.stderr)
     print(f"Saved {csv_path}", file=sys.stderr)
 
 
